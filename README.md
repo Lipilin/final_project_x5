@@ -4,30 +4,25 @@
 
 ## Запуск в Docker
 
-Запустите Docker Desktop и включите интеграцию с Ubuntu. Команды выполняйте из корня проекта в WSL. При первом запуске создайте `.env` из `.env.example` и заполните `POSTGRES_PASSWORD` своим локальным паролем.
+Запустите Docker Desktop с интеграцией WSL для Ubuntu. Выполняйте команды из корня проекта в Ubuntu. При первом запуске создайте `.env` из шаблона.
 
 ```bash
 cp -n .env.example .env
+```
+
+Заполните `POSTGRES_PASSWORD` в `.env` и запустите проект.
+
+```bash
 docker compose up --build --wait
 ```
 
-API доступен на `http://127.0.0.1:8000`, документация — по пути `/docs`, проверка запуска — по пути `/health`. Если порт 8000 занят, задайте другой `API_PORT` в `.env`.
+API по умолчанию доступен на `http://127.0.0.1:8000`. Документация находится по пути `/docs`, проверка запуска — по пути `/health`. Чтобы изменить порт на компьютере, задайте `API_PORT` в `.env`.
 
-Сервис `migrate` применяет миграции после готовности PostgreSQL. При успешном завершении внешний статус этого сервиса отображается как `Exited (0)`. Чтобы остановить контейнеры с сохранением данных PostgreSQL, выполните `docker compose down`.
+## Настройки PostgreSQL
 
-## Запуск в WSL без Docker
+Все сервисы получают переменные из `.env`. Параметры подключения заданы в `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER` и `POSTGRES_PASSWORD`. Значение `POSTGRES_HOST=db` указывает на сервис PostgreSQL внутри сети Compose.
 
-Для запуска из корня проекта нужен Python 3.12.
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-cp -n .env.example .env
-python -m uvicorn app.main:app --reload
-```
-
-Проверка API доступна по адресу `http://127.0.0.1:8000/health`, документация — по адресу `http://127.0.0.1:8000/docs`.
+После готовности базы сервис `migrate` выполняет `alembic upgrade head`. После успешного завершения миграций Compose запускает API. Чтобы увидеть статус сервиса миграций после его завершения, выполните `docker compose ps -a`. Чтобы остановить контейнеры с сохранением данных PostgreSQL, выполните `docker compose down`.
 
 ## Структура
 
@@ -35,15 +30,7 @@ python -m uvicorn app.main:app --reload
 - `app/routers/` — HTTP-маршруты.
 - `app/services/` — бизнес-логика.
 - `app/repositories/` — доступ к данным.
-- `app/database.py` — декларативная база SQLAlchemy и подключение конфигурации.
+- `app/database.py` — декларативная база SQLAlchemy и параметры подключения.
 - `migrations/` — миграции Alembic.
 
-## База данных
-
-В Docker используется PostgreSQL 17. При запуске без Docker строка подключения задаётся через `DATABASE_URL` в окружении или в `.env`. Значение по умолчанию использует SQLite.
-
-После добавления моделей импортируйте их в `migrations/env.py`, чтобы Alembic видел таблицы при генерации миграций. Для локального применения миграций выполните команду ниже.
-
-```bash
-python -m alembic upgrade head
-```
+После добавления моделей импортируйте их в `migrations/env.py`, чтобы Alembic видел таблицы при генерации миграций.
