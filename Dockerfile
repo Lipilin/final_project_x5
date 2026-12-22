@@ -11,7 +11,7 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
     && useradd --system --gid app --no-create-home app
 
 COPY app ./app
-COPY alembic.ini .
+COPY alembic.ini openapi.yaml ./
 COPY migrations ./migrations
 
 USER app

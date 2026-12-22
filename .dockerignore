@@ -2,6 +2,7 @@
 !Dockerfile
 !requirements.txt
 !alembic.ini
+!openapi.yaml
 !app/
 !app/**
 !migrations/

@@ -1,0 +1,35 @@
+from datetime import date as Date
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import Header, Path
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from app.schemas.enums import BookingStatus
+
+
+PathId = Annotated[int, Path(ge=1)]
+IdempotencyKey = Annotated[UUID, Header(alias="Idempotency-Key")]
+
+
+class PageQuery(BaseModel):
+    limit: int = Field(default=20, ge=1)
+    offset: int = Field(default=0, ge=0)
+
+
+class ResourceListQuery(PageQuery):
+    is_active: bool | None = None
+
+
+class AvailabilityQuery(BaseModel):
+    date: Date
+
+
+class BookingListQuery(PageQuery):
+    model_config = ConfigDict(populate_by_name=True)
+
+    resource_id: int | None = None
+    status: BookingStatus | None = None
+    from_: AwareDatetime | None = Field(default=None, alias="from")
+    to: AwareDatetime | None = None
+    sort: str = "starts_at"
