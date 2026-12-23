@@ -2,7 +2,8 @@ from alembic import context
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
-from app.database import Base, get_database_url
+from app.database import get_database_url
+from app.models import Base
 
 
 def run_migrations_offline() -> None:
