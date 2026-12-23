@@ -3,20 +3,23 @@ from typing import Annotated
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.routers.errors import ApiError
+from app.repositories.protocols import BookingRepository, ResourceRepository
 from app.schemas.auth import AuthenticatedUser
-from app.services.protocols import BookingService
+from app.schemas.errors import ApiError
+from app.services.bookings import BookingService
+from app.services.protocols import AuthService, BookingServiceProtocol, ResourceServiceProtocol
+from app.services.resources import ResourceService
 
 
 BEARER_HEADERS = {"WWW-Authenticate": "Bearer"}
 bearer_auth = HTTPBearer(scheme_name="bearerAuth", auto_error=False)
 
 
-def get_service() -> BookingService:
+def get_service() -> AuthService:
     raise ApiError(503, "SERVICE_UNAVAILABLE", "Сервис бронирования не подключён")
 
 
-Service = Annotated[BookingService, Depends(get_service)]
+Service = Annotated[AuthService, Depends(get_service)]
 
 
 def require_token(
@@ -48,3 +51,29 @@ def require_admin(user: CurrentUser) -> AuthenticatedUser:
 
 
 AdminUser = Annotated[AuthenticatedUser, Depends(require_admin)]
+
+
+def get_resource_repository() -> ResourceRepository:
+    raise ApiError(503, "SERVICE_UNAVAILABLE", "Хранилище переговорок не подключено")
+
+
+def get_booking_repository() -> BookingRepository:
+    raise ApiError(503, "SERVICE_UNAVAILABLE", "Хранилище броней не подключено")
+
+
+def get_resource_service(
+    resources: Annotated[ResourceRepository, Depends(get_resource_repository)],
+    bookings: Annotated[BookingRepository, Depends(get_booking_repository)],
+) -> ResourceServiceProtocol:
+    return ResourceService(resources, bookings)
+
+
+def get_booking_service(
+    bookings: Annotated[BookingRepository, Depends(get_booking_repository)],
+    resources: Annotated[ResourceRepository, Depends(get_resource_repository)],
+) -> BookingServiceProtocol:
+    return BookingService(bookings, resources)
+
+
+Resources = Annotated[ResourceServiceProtocol, Depends(get_resource_service)]
+Bookings = Annotated[BookingServiceProtocol, Depends(get_booking_service)]

@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.routers.dependencies import BEARER_HEADERS, Service
-from app.routers.errors import ApiError
+from app.schemas.errors import ApiError
 from app.schemas.requests import TokenRequest
 from app.schemas.responses import TokenResponse
 

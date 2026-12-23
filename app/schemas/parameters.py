@@ -22,7 +22,7 @@ class ResourceListQuery(PageQuery):
 
 
 class AvailabilityQuery(BaseModel):
-    date: Date
+    date: Date = Field(lt=Date.max)
 
 
 class BookingListQuery(PageQuery):

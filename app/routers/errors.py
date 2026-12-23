@@ -4,17 +4,16 @@ from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.schemas.errors import ErrorBody, ErrorDetail, ErrorResponse
-
-
-class ApiError(Exception):
-    def __init__(
-        self, status_code: int, code: str, message: str, *, headers: dict[str, str] | None = None
-    ) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.code = code
-        self.headers = headers
+from app.schemas.errors import (
+    ApiError,
+    BusinessValidationError,
+    ConflictError,
+    ErrorBody,
+    ErrorDetail,
+    ErrorResponse,
+    ForbiddenError,
+    NotFoundError,
+)
 
 
 def error_response(
@@ -47,3 +46,22 @@ async def handle_validation_error(
         for item in error.errors()
     ]
     return error_response(422, "VALIDATION_ERROR", "Некорректные данные запроса", details)
+
+
+async def handle_not_found(request: Request, error: NotFoundError) -> JSONResponse:
+    return error_response(404, "NOT_FOUND", str(error), [])
+
+
+async def handle_forbidden(request: Request, error: ForbiddenError) -> JSONResponse:
+    return error_response(403, "FORBIDDEN", str(error), [])
+
+
+async def handle_conflict(request: Request, error: ConflictError) -> JSONResponse:
+    return error_response(409, error.code, str(error), [])
+
+
+async def handle_business_validation(
+    request: Request, error: BusinessValidationError
+) -> JSONResponse:
+    details = [ErrorDetail(field=error.field, issue="business_rule", message=str(error))]
+    return error_response(422, error.code, str(error), details)

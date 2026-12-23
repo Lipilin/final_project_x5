@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
 
-from app.routers.dependencies import AdminUser, CurrentUser, Service
+from app.routers.dependencies import AdminUser, CurrentUser, Resources
 from app.schemas.parameters import AvailabilityQuery, PathId, ResourceListQuery
 from app.schemas.requests import CreateResourceRequest
 from app.schemas.responses import AvailabilityResponse, Resource, ResourceList
@@ -13,9 +13,8 @@ router = APIRouter(prefix="/resources", tags=["resources"])
 
 @router.get("")
 async def list_resources(
-    query: Annotated[ResourceListQuery, Query()], user: CurrentUser, service: Service
+    query: Annotated[ResourceListQuery, Query()], user: CurrentUser, service: Resources
 ) -> ResourceList:
-    query.limit = min(query.limit, 100)
     return await service.list_resources(query)
 
 
@@ -25,7 +24,7 @@ async def create_resource(
     request: Request,
     response: Response,
     admin: AdminUser,
-    service: Service,
+    service: Resources,
 ) -> Resource:
     resource = await service.create_resource(payload)
     response.headers["Location"] = request.url_for("get_resource", resource_id=resource.id).path
@@ -33,7 +32,7 @@ async def create_resource(
 
 
 @router.get("/{resource_id}")
-async def get_resource(resource_id: PathId, user: CurrentUser, service: Service) -> Resource:
+async def get_resource(resource_id: PathId, user: CurrentUser, service: Resources) -> Resource:
     return await service.get_resource(resource_id)
 
 
@@ -42,6 +41,6 @@ async def get_availability(
     resource_id: PathId,
     query: Annotated[AvailabilityQuery, Query()],
     user: CurrentUser,
-    service: Service,
+    service: Resources,
 ) -> AvailabilityResponse:
     return await service.get_availability(resource_id, query.date)
