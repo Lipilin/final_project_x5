@@ -3,7 +3,9 @@ from datetime import datetime
 from operator import eq, ge, lt
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, func, select, update
+from asyncpg import ExclusionViolationError
+from sqlalchemy import ColumnElement, Select, func, literal, select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.constants import ACTIVE_STATUSES
 from app.models import Booking as BookingRow
@@ -13,9 +15,18 @@ from app.models import ResourceEquipment, User
 from app.repositories.base import BaseRepository
 from app.repositories.protocols import SavedBooking
 from app.schemas.enums import BookingStatus, EquipmentType
+from app.schemas.errors import ConflictError
 from app.schemas.parameters import BookingListQuery
 from app.schemas.requests import CreateBookingRequest
 from app.schemas.responses import Booking, Resource
+
+
+ACTIVE_BOOKING = BookingRow.status.in_(
+    tuple(literal(status, literal_execute=True) for status in ACTIVE_STATUSES)
+)
+PENDING_BOOKING = BookingRow.status == literal(
+    BookingStatus.PENDING.value, literal_execute=True
+)
 
 
 class ResourceRepository(BaseRepository):
@@ -109,17 +120,19 @@ class BookingRepository(BaseRepository):
     def _overlapping_bookings(
         resource_id: int, starts_at: datetime, ends_at: datetime
     ) -> Select[tuple[datetime, datetime]]:
+        bounds = literal("[)", literal_execute=True)
+        booking_range = func.tstzrange(BookingRow.starts_at, BookingRow.ends_at, bounds)
+        requested_range = func.tstzrange(starts_at, ends_at, bounds)
         return select(BookingRow.starts_at, BookingRow.ends_at).where(
             BookingRow.resource_id == resource_id,
-            BookingRow.status.in_(ACTIVE_STATUSES),
-            BookingRow.starts_at < ends_at,
-            BookingRow.ends_at > starts_at,
+            ACTIVE_BOOKING,
+            booking_range.bool_op("&&")(requested_range),
         )
 
     async def has_active_for_resource(self, resource_id: int, *, ends_after: datetime) -> bool:
         active = select(BookingRow.id).where(
             BookingRow.resource_id == resource_id,
-            BookingRow.status.in_(ACTIVE_STATUSES),
+            ACTIVE_BOOKING,
             BookingRow.ends_at > ends_after,
         )
         return (await self.session.execute(select(active.exists()))).scalar_one()
@@ -127,7 +140,7 @@ class BookingRepository(BaseRepository):
     async def count_active_for_user(self, user_id: int, *, ends_after: datetime) -> int:
         count = select(func.count()).select_from(BookingRow).where(
             BookingRow.user_id == user_id,
-            BookingRow.status.in_(ACTIVE_STATUSES),
+            ACTIVE_BOOKING,
             BookingRow.ends_at > ends_after,
         )
         return (await self.session.execute(count)).scalar_one()
@@ -150,7 +163,16 @@ class BookingRepository(BaseRepository):
             calendar_data_stale=calendar_data_stale,
         )
         self.session.add(row)
-        await self.session.flush()
+        try:
+            await self.session.flush()
+        except IntegrityError as exc:
+            error = exc.orig.__cause__
+            if (
+                isinstance(error, ExclusionViolationError)
+                and error.constraint_name == "bookings_no_overlap"
+            ):
+                raise ConflictError("SLOT_TAKEN", "Это время уже занято") from exc
+            raise
         return Booking.model_validate(row)
 
     async def update_status(
@@ -164,6 +186,13 @@ class BookingRepository(BaseRepository):
         )
         row = (await self.session.execute(statement)).scalar_one_or_none()
         return Booking.model_validate(row) if row is not None else None
+
+    async def cancel_expired_pending(self, *, created_before: datetime) -> None:
+        await self.session.execute(
+            update(BookingRow)
+            .where(PENDING_BOOKING, BookingRow.created_at <= created_before)
+            .values(status=BookingStatus.CANCELLED.value)
+        )
 
     async def get_idempotent_booking(self, user_id: int, key: UUID) -> SavedBooking | None:
         row = await self.session.get(IdempotencyKey, (user_id, key))
