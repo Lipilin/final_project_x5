@@ -2,22 +2,28 @@ from datetime import date
 from typing import Protocol
 from uuid import UUID
 
+from app.calendar import CalendarDay
 from app.schemas.auth import AuthenticatedUser
 from app.schemas.parameters import BookingListQuery, ResourceListQuery
-from app.schemas.requests import CreateBookingRequest, CreateResourceRequest
+from app.schemas.requests import CreateBookingRequest, CreateResourceRequest, SetEquipmentRequest
 from app.schemas.responses import (
     AvailabilityResponse,
     Booking,
     BookingList,
+    EquipmentResponse,
     Resource,
     ResourceList,
 )
 
 
-class AuthService(Protocol):
+class AuthServiceProtocol(Protocol):
     async def issue_token(self, username: str, password: str) -> str | None: ...
 
     async def authenticate(self, token: str) -> AuthenticatedUser | None: ...
+
+
+class ProductionCalendar(Protocol):
+    async def get_day(self, day: date) -> CalendarDay: ...
 
 
 class BookingServiceProtocol(Protocol):
@@ -42,3 +48,11 @@ class ResourceServiceProtocol(Protocol):
     async def get_resource(self, resource_id: int) -> Resource: ...
 
     async def get_availability(self, resource_id: int, day: date) -> AvailabilityResponse: ...
+
+
+class EquipmentServiceProtocol(Protocol):
+    async def get_equipment(self, resource_id: int) -> EquipmentResponse: ...
+
+    async def set_equipment(
+        self, resource_id: int, payload: SetEquipmentRequest
+    ) -> EquipmentResponse: ...

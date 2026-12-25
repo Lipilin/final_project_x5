@@ -1,56 +1,49 @@
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID
 
-from app.repositories.protocols import BookingRepository, ResourceRepository, SavedBooking
+from app.database import SessionFactory
+from app.repositories.protocols import (
+    BookingRepositoryFactory,
+    ResourceRepositoryFactory,
+    SavedBooking,
+)
 from app.schemas.enums import BookingStatus
-from app.schemas.errors import ConflictError, ForbiddenError, NotFoundError
+from app.schemas.errors import ConflictError
 from app.schemas.parameters import BookingListQuery
 from app.schemas.requests import CreateBookingRequest
 from app.schemas.responses import Booking, BookingList, Pagination
 from app.services.booking_rules import (
-    ActiveResourceRule,
-    BookingQuotaRule,
+    BookingCreationRules,
     BookingRule,
     BookingRuleContext,
-    BookingScheduleRule,
-    FreeSlotRule,
-    FutureStartRule,
+    replay_booking,
+    require_owned_booking,
+    validate_status_change,
 )
+from app.services.protocols import ProductionCalendar
 
 
 class BookingService:
     def __init__(
         self,
-        bookings: BookingRepository,
-        resources: ResourceRepository,
+        session_factory: SessionFactory,
         *,
+        bookings: BookingRepositoryFactory,
+        resources: ResourceRepositoryFactory,
+        calendar: ProductionCalendar,
         rules: Sequence[BookingRule] = (),
     ) -> None:
+        self.session_factory = session_factory
         self.bookings = bookings
-        self.rules = (
-            FutureStartRule(),
-            BookingScheduleRule(),
-            ActiveResourceRule(resources),
-            FreeSlotRule(bookings),
-            BookingQuotaRule(bookings),
-            *rules,
-        )
+        self.resources = resources
+        self.calendar = calendar
+        self.extra_rules = tuple(rules)
 
     async def list_bookings(self, user_id: int, query: BookingListQuery) -> BookingList:
-        limit = min(query.limit, 100)
-        bookings, total = await self.bookings.list_page(
-            user_id, query.model_copy(update={"limit": limit})
-        )
-        return BookingList(
-            data=bookings,
-            pagination=Pagination(
-                total=total,
-                limit=limit,
-                offset=query.offset,
-                has_more=query.offset + len(bookings) < total,
-            ),
-        )
+        async with self.session_factory() as session:
+            page, total = await self.bookings(session).list_page(user_id, query)
+        return BookingList(data=page, pagination=Pagination.from_page(query, total, len(page)))
 
     async def create_booking(
         self, user_id: int, key: UUID, payload: CreateBookingRequest
@@ -61,71 +54,46 @@ class BookingService:
                 "ends_at": payload.ends_at.astimezone(UTC),
             }
         )
+        calendar_day = await self.calendar.get_day(payload.starts_at.date())
+        async with self.session_factory.begin() as session:
+            bookings = self.bookings(session)
+            await bookings.lock_user(user_id)
+            saved = await bookings.get_idempotent_booking(user_id, key)
+            if saved is not None:
+                return replay_booking(saved, payload)
 
-        async with self.bookings.transaction():
-            await self.bookings.lock_user(user_id)
-            existing = await self._replay(user_id, key, payload)
-            if existing is not None:
-                return existing
+            context = BookingRuleContext(user_id, payload, datetime.now(UTC), calendar_day)
+            rules = BookingCreationRules(bookings, self.resources(session), self.extra_rules)
+            await rules.validate(context)
 
-            context = BookingRuleContext(user_id, payload, datetime.now(UTC))
-            for rule in self.rules:
-                await rule.validate(context)
-
-            booking = await self.bookings.create(
+            booking = await bookings.create(
                 user_id=user_id,
                 payload=payload,
                 created_at=context.now,
-                calendar_data_stale=False,
+                calendar_data_stale=calendar_day.stale,
             )
-            await self.bookings.save_idempotent_booking(
-                user_id, key, SavedBooking(payload, booking.model_copy(deep=True))
-            )
+            await bookings.save_idempotent_booking(user_id, key, SavedBooking(payload, booking))
             return booking
 
-    async def _replay(
-        self, user_id: int, key: UUID, payload: CreateBookingRequest
-    ) -> Booking | None:
-        saved = await self.bookings.get_idempotent_booking(user_id, key)
-        if saved is None:
-            return None
-        if saved.payload != payload:
-            raise ConflictError("IDEMPOTENCY_MISMATCH", "Ключ использован с другим телом запроса")
-        return saved.booking
-
     async def get_booking(self, user_id: int, booking_id: int) -> Booking:
-        booking = await self.bookings.get_by_id(booking_id)
-        if booking is None:
-            raise NotFoundError("Бронь не найдена")
-        if booking.user_id != user_id:
-            raise ForbiddenError("Операция доступна только владельцу брони")
-        return booking
+        async with self.session_factory() as session:
+            booking = await self.bookings(session).get_by_id(booking_id)
+            return require_owned_booking(booking, user_id)
 
     async def confirm_booking(self, user_id: int, booking_id: int) -> Booking:
-        return await self._change_status(
-            user_id, booking_id, BookingStatus.CONFIRMED, (BookingStatus.PENDING,)
-        )
+        return await self._change_status(user_id, booking_id, BookingStatus.CONFIRMED)
 
     async def cancel_booking(self, user_id: int, booking_id: int) -> Booking:
-        return await self._change_status(
-            user_id, booking_id, BookingStatus.CANCELLED,
-            (BookingStatus.PENDING, BookingStatus.CONFIRMED),
-        )
+        return await self._change_status(user_id, booking_id, BookingStatus.CANCELLED)
 
     async def _change_status(
-        self,
-        user_id: int,
-        booking_id: int,
-        target: BookingStatus,
-        allowed: tuple[BookingStatus, ...],
+        self, user_id: int, booking_id: int, target: BookingStatus
     ) -> Booking:
-        async with self.bookings.transaction():
-            booking = await self.get_booking(user_id, booking_id)
-            if booking.status not in allowed:
-                raise ConflictError("INVALID_STATE", "Операция недоступна для текущего статуса")
-            if target == BookingStatus.CONFIRMED and datetime.now(UTC) >= booking.created_at + timedelta(minutes=15):
-                raise ConflictError("INVALID_STATE", "Срок подтверждения брони истёк")
-            updated = await self.bookings.update_status(
+        async with self.session_factory.begin() as session:
+            bookings = self.bookings(session)
+            booking = require_owned_booking(await bookings.get_by_id(booking_id), user_id)
+            validate_status_change(booking, target, datetime.now(UTC))
+            updated = await bookings.update_status(
                 booking.id, expected_status=booking.status, status=target
             )
             if updated is None:

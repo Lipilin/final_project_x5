@@ -1,6 +1,12 @@
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
-from app.repositories.protocols import BookingRepository, ResourceRepository
+from app.database import SessionFactory
+from app.repositories.protocols import (
+    BookingRepositoryFactory,
+    ResourceRepository,
+    ResourceRepositoryFactory,
+)
 from app.schemas.errors import NotFoundError
 from app.schemas.parameters import ResourceListQuery
 from app.schemas.requests import CreateResourceRequest
@@ -13,45 +19,49 @@ from app.schemas.responses import (
 )
 
 
+async def require_resource(
+    resources: ResourceRepository, resource_id: int, *, for_update: bool = False
+) -> Resource:
+    resource = await resources.get_by_id(resource_id, for_update=for_update)
+    if resource is None:
+        raise NotFoundError("Переговорка не найдена")
+    return resource
+
+
+@dataclass
 class ResourceService:
-    def __init__(self, resources: ResourceRepository, bookings: BookingRepository) -> None:
-        self.resources = resources
-        self.bookings = bookings
+    session_factory: SessionFactory
+    resources: ResourceRepositoryFactory
+    bookings: BookingRepositoryFactory
 
     async def list_resources(self, query: ResourceListQuery) -> ResourceList:
-        limit = query.limit
-        resources, total = await self.resources.list_page(
-            is_active=query.is_active, limit=limit, offset=query.offset
-        )
-        return ResourceList(
-            data=resources,
-            pagination=Pagination(
-                total=total,
-                limit=limit,
+        async with self.session_factory() as session:
+            page, total = await self.resources(session).list_page(
+                is_active=query.is_active,
+                limit=query.limit,
                 offset=query.offset,
-                has_more=query.offset + len(resources) < total,
-            ),
-        )
+                equipment=query.equipment,
+            )
+        return ResourceList(data=page, pagination=Pagination.from_page(query, total, len(page)))
 
     async def create_resource(self, payload: CreateResourceRequest) -> Resource:
-        return await self.resources.create(
-            name=payload.name, capacity=payload.capacity, is_active=payload.is_active
-        )
+        async with self.session_factory.begin() as session:
+            return await self.resources(session).create(
+                name=payload.name, capacity=payload.capacity, is_active=payload.is_active
+            )
 
     async def get_resource(self, resource_id: int) -> Resource:
-        resource = await self.resources.get_by_id(resource_id)
-        if resource is None:
-            raise NotFoundError("Переговорка не найдена")
-        return resource
+        async with self.session_factory() as session:
+            return await require_resource(self.resources(session), resource_id)
 
     async def get_availability(self, resource_id: int, day: date) -> AvailabilityResponse:
-        await self.get_resource(resource_id)
-
         day_start = datetime.combine(day, time.min, tzinfo=UTC)
         day_end = day_start + timedelta(days=1)
-        occupied = await self.bookings.list_active_intervals(
-            resource_id, starts_at=day_start, ends_at=day_end
-        )
+        async with self.session_factory() as session:
+            await require_resource(self.resources(session), resource_id)
+            occupied = await self.bookings(session).list_active_intervals(
+                resource_id, starts_at=day_start, ends_at=day_end
+            )
 
         slots: list[AvailabilitySlot] = []
         free_start = day_start

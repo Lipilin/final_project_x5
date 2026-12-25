@@ -1,5 +1,7 @@
 from pydantic import AwareDatetime, BaseModel, Field, SecretStr
 
+from app.schemas.enums import EquipmentType
+
 
 class TokenRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
@@ -17,3 +19,7 @@ class CreateBookingRequest(BaseModel):
     starts_at: AwareDatetime
     ends_at: AwareDatetime
     comment: str | None = Field(default=None, max_length=500)
+
+
+class SetEquipmentRequest(BaseModel):
+    equipment: set[EquipmentType]

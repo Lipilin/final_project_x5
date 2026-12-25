@@ -1,9 +1,10 @@
 from datetime import date as Date
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from app.schemas.enums import BookingStatus
+from app.schemas.enums import BookingStatus, EquipmentType
+from app.schemas.parameters import PageQuery
 
 
 class TokenResponse(BaseModel):
@@ -41,6 +42,15 @@ class Pagination(BaseModel):
     offset: int
     has_more: bool
 
+    @classmethod
+    def from_page(cls, query: PageQuery, total: int, count: int) -> Self:
+        return cls(
+            total=total,
+            limit=query.limit,
+            offset=query.offset,
+            has_more=query.offset + count < total,
+        )
+
 
 class ResourceList(BaseModel):
     data: list[Resource]
@@ -65,3 +75,8 @@ class AvailabilityResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: Literal["ok"]
+
+
+class EquipmentResponse(BaseModel):
+    resource_id: int
+    equipment: list[EquipmentType]

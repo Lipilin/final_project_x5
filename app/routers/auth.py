@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.routers.dependencies import BEARER_HEADERS, Service
+from app.routers.dependencies import BEARER_HEADERS, Auth
 from app.schemas.errors import ApiError
 from app.schemas.requests import TokenRequest
 from app.schemas.responses import TokenResponse
@@ -10,7 +10,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/token")
-async def issue_token(payload: TokenRequest, service: Service) -> TokenResponse:
+async def issue_token(payload: TokenRequest, service: Auth) -> TokenResponse:
     token = await service.issue_token(payload.username, payload.password.get_secret_value())
     if token is None:
         raise ApiError(

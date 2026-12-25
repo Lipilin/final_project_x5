@@ -3,9 +3,9 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Header, Path
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.enums import BookingStatus
+from app.schemas.enums import BookingStatus, EquipmentType
 
 
 PathId = Annotated[int, Path(ge=1)]
@@ -16,9 +16,15 @@ class PageQuery(BaseModel):
     limit: int = Field(default=20, ge=1)
     offset: int = Field(default=0, ge=0)
 
+    @field_validator("limit")
+    @classmethod
+    def cap_limit(cls, limit: int) -> int:
+        return min(limit, 100)
+
 
 class ResourceListQuery(PageQuery):
     is_active: bool | None = None
+    equipment: list[EquipmentType] = Field(default_factory=list)
 
 
 class AvailabilityQuery(BaseModel):
