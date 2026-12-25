@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from uuid import uuid4
@@ -9,6 +11,7 @@ import psycopg
 import pytest
 import pytest_asyncio
 from pydantic_settings import BaseSettings
+
 
 class TestSettings(BaseSettings):
     base_url: str = "http://localhost:8000/api/v1"
@@ -30,18 +33,22 @@ MSK = timezone(timedelta(hours=3))
 
 
 @pytest.fixture(autouse=True)
-def clear_test_bookings() -> str | None:
+def clear_test_bookings() -> Iterator[str | None]:
     url = TestSettings().test_database_url
     if not url:
-        return None
+        yield None
+        return
     dbname = psycopg.conninfo.conninfo_to_dict(url).get("dbname", "")
     if not dbname.endswith("_test"):
         raise pytest.UsageError("TEST_DATABASE_URL должен явно указывать базу с суффиксом _test")
-    with psycopg.connect(url) as db:
+    with psycopg.connect(url, autocommit=True) as db:
         if db.info.dbname != dbname:
             raise pytest.UsageError("Подключение установлено к другой базе")
         db.execute("TRUNCATE public.idempotency_keys, public.bookings")
-    return url
+        try:
+            yield url
+        finally:
+            db.execute("TRUNCATE public.idempotency_keys, public.bookings")
 
 
 @pytest_asyncio.fixture
@@ -63,39 +70,53 @@ async def _token(client: httpx.AsyncClient, username: str) -> str:
     return response.json()["access_token"]
 
 
-@pytest_asyncio.fixture
-async def alice(anon: httpx.AsyncClient) -> httpx.AsyncClient:
-    """Обычный пользователь."""
-    token = await _token(anon, "alice")
+@asynccontextmanager
+async def _authorized_client(
+    anon: httpx.AsyncClient, username: str, *, cleanup_over_http: bool
+) -> AsyncIterator[httpx.AsyncClient]:
+    token = await _token(anon, username)
+    booking_ids: set[int] = set()
+
+    async def record_booking(response: httpx.Response) -> None:
+        request = response.request
+        if response.status_code == 201 and request.method == "POST" and request.url.path.endswith("/bookings"):
+            await response.aread()
+            booking_ids.add(response.json()["id"])
+
     async with httpx.AsyncClient(
         base_url=BASE_URL,
         timeout=20.0,
         headers={"Authorization": f"Bearer {token}"},
+        event_hooks={"response": [record_booking]} if cleanup_over_http else None,
     ) as client:
+        try:
+            yield client
+        finally:
+            for booking_id in booking_ids:
+                response = await client.post(f"/bookings/{booking_id}/cancel")
+                if response.status_code == 409:
+                    response = await client.get(f"/bookings/{booking_id}")
+                    response.raise_for_status()
+                    assert response.json()["status"] == "cancelled", response.text
+                else:
+                    response.raise_for_status()
+
+
+@pytest_asyncio.fixture
+async def alice(anon: httpx.AsyncClient, clear_test_bookings: str | None) -> AsyncIterator[httpx.AsyncClient]:
+    async with _authorized_client(anon, "alice", cleanup_over_http=clear_test_bookings is None) as client:
         yield client
 
 
 @pytest_asyncio.fixture
-async def bob(anon: httpx.AsyncClient) -> httpx.AsyncClient:
-    """Второй обычный пользователь — нужен для проверок доступа."""
-    token = await _token(anon, "bob")
-    async with httpx.AsyncClient(
-        base_url=BASE_URL,
-        timeout=20.0,
-        headers={"Authorization": f"Bearer {token}"},
-    ) as client:
+async def bob(anon: httpx.AsyncClient, clear_test_bookings: str | None) -> AsyncIterator[httpx.AsyncClient]:
+    async with _authorized_client(anon, "bob", cleanup_over_http=clear_test_bookings is None) as client:
         yield client
 
 
 @pytest_asyncio.fixture
-async def admin(anon: httpx.AsyncClient) -> httpx.AsyncClient:
-    """Администратор — может создавать переговорки."""
-    token = await _token(anon, "admin")
-    async with httpx.AsyncClient(
-        base_url=BASE_URL,
-        timeout=20.0,
-        headers={"Authorization": f"Bearer {token}"},
-    ) as client:
+async def admin(anon: httpx.AsyncClient, clear_test_bookings: str | None) -> AsyncIterator[httpx.AsyncClient]:
+    async with _authorized_client(anon, "admin", cleanup_over_http=clear_test_bookings is None) as client:
         yield client
 
 
