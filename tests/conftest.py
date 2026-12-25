@@ -1,31 +1,25 @@
-"""
-Фикстуры приёмочных тестов.
-
-Тесты работают с вашим сервисом как с чёрным ящиком — только по HTTP.
-Ни один тест не импортирует ваш код, поэтому внутреннее устройство сервиса
-может быть любым, лишь бы контракт соблюдался.
-
-Запуск:
-    BASE_URL=http://localhost:8000/api/v1 \
-    CALENDAR_STUB_URL=http://localhost:9000 \
-    pytest tests/acceptance -v
-"""
-
 from __future__ import annotations
 
-import os
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
 import httpx
+import psycopg
 import pytest
 import pytest_asyncio
+from pydantic_settings import BaseSettings
 
-BASE_URL = os.environ.get("BASE_URL", "http://localhost:8000/api/v1")
-CALENDAR_STUB_URL = os.environ.get("CALENDAR_STUB_URL", "http://localhost:9000")
+class TestSettings(BaseSettings):
+    base_url: str = "http://localhost:8000/api/v1"
+    calendar_stub_url: str = "http://localhost:9000"
+    test_database_url: str | None = None
 
-# Пользователи, которые должны быть созданы (см. задание, раздел «Данные»).
+
+settings = TestSettings()
+BASE_URL = settings.base_url
+CALENDAR_STUB_URL = settings.calendar_stub_url
+
 USERS = {
     "alice": "alice-secret",
     "bob": "bob-secret",
@@ -35,9 +29,19 @@ USERS = {
 MSK = timezone(timedelta(hours=3))
 
 
-# --------------------------------------------------------------------------
-# HTTP-клиенты
-# --------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def clear_test_bookings() -> str | None:
+    url = TestSettings().test_database_url
+    if not url:
+        return None
+    dbname = psycopg.conninfo.conninfo_to_dict(url).get("dbname", "")
+    if not dbname.endswith("_test"):
+        raise pytest.UsageError("TEST_DATABASE_URL должен явно указывать базу с суффиксом _test")
+    with psycopg.connect(url) as db:
+        if db.info.dbname != dbname:
+            raise pytest.UsageError("Подключение установлено к другой базе")
+        db.execute("TRUNCATE public.idempotency_keys, public.bookings")
+    return url
 
 
 @pytest_asyncio.fixture
@@ -93,11 +97,6 @@ async def admin(anon: httpx.AsyncClient) -> httpx.AsyncClient:
         headers={"Authorization": f"Bearer {token}"},
     ) as client:
         yield client
-
-
-# --------------------------------------------------------------------------
-# Данные
-# --------------------------------------------------------------------------
 
 
 @pytest_asyncio.fixture
@@ -170,11 +169,6 @@ def idem() -> dict[str, str]:
     return {"Idempotency-Key": str(uuid4())}
 
 
-# --------------------------------------------------------------------------
-# Управление заглушкой производственного календаря
-# --------------------------------------------------------------------------
-
-
 @pytest_asyncio.fixture
 async def calendar():
     """
@@ -200,11 +194,6 @@ async def calendar():
             yield set_mode
         finally:
             await client.post("/control/mode", json={"mode": "ok"})
-
-
-# --------------------------------------------------------------------------
-# Вспомогательное
-# --------------------------------------------------------------------------
 
 
 def assert_error_shape(body: dict[str, Any], expected_code: str | None = None) -> None:

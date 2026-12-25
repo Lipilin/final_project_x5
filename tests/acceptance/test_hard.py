@@ -6,14 +6,9 @@ from uuid import uuid4
 
 import pytest
 
-from .conftest import assert_error_shape, idem, slot
+from ..conftest import assert_error_shape, idem, next_working_day, slot
 
 pytestmark = pytest.mark.asyncio
-
-
-# --------------------------------------------------------------------------
-# 1. Конкуренция
-# --------------------------------------------------------------------------
 
 
 async def test_concurrent_identical_bookings_only_one_wins(alice, booking_payload):
@@ -43,11 +38,6 @@ async def test_cancelled_booking_frees_the_slot(alice, booking_payload):
 
     second = await alice.post("/bookings", json=booking_payload, headers=idem())
     assert second.status_code == 201
-
-
-# --------------------------------------------------------------------------
-# 2. Идемпотентность
-# --------------------------------------------------------------------------
 
 
 async def test_repeat_with_same_key_returns_original_result(alice, booking_payload):
@@ -85,12 +75,8 @@ async def test_same_key_different_body_is_conflict(alice, resource):
     assert_error_shape(second.json(), "IDEMPOTENCY_MISMATCH")
 
 
-# --------------------------------------------------------------------------
-# 3. Деградация внешнего сервиса
-# --------------------------------------------------------------------------
-
-
-async def test_service_survives_calendar_outage(alice, booking_payload, calendar):
+async def test_service_survives_calendar_outage(alice, resource, calendar):
+    booking_payload = slot(resource["id"], day=next_working_day(14))
     await calendar("fail")
 
     response = await alice.post("/bookings", json=booking_payload, headers=idem())
@@ -102,7 +88,8 @@ async def test_service_survives_calendar_outage(alice, booking_payload, calendar
     )
 
 
-async def test_slow_calendar_does_not_hang_the_request(alice, booking_payload, calendar):
+async def test_slow_calendar_does_not_hang_the_request(alice, resource, calendar):
+    booking_payload = slot(resource["id"], day=next_working_day(21))
     await calendar("slow")
 
     started = time.monotonic()

@@ -11,14 +11,9 @@ from datetime import date, datetime, time, timedelta
 
 import pytest
 
-from .conftest import MSK, assert_error_shape, idem, next_working_day, slot
+from ..conftest import MSK, assert_error_shape, idem, next_working_day, slot
 
 pytestmark = pytest.mark.asyncio
-
-
-# --------------------------------------------------------------------------
-# Время и длительность
-# --------------------------------------------------------------------------
 
 
 async def test_booking_in_the_past_is_rejected(alice, resource):
@@ -73,11 +68,6 @@ async def test_end_before_start_is_rejected(alice, resource):
     assert response.status_code == 422
 
 
-# --------------------------------------------------------------------------
-# Календарь
-# --------------------------------------------------------------------------
-
-
 async def test_booking_on_non_working_day_is_rejected(alice, resource):
     """Ближайшая суббота — нерабочий день по заглушке календаря."""
     day = date.today() + timedelta(days=1)
@@ -89,11 +79,6 @@ async def test_booking_on_non_working_day_is_rejected(alice, resource):
     )
     assert response.status_code == 422
     assert_error_shape(response.json(), "NON_WORKING_DAY")
-
-
-# --------------------------------------------------------------------------
-# Состояние ресурса и лимиты
-# --------------------------------------------------------------------------
 
 
 async def test_booking_inactive_resource_is_conflict(alice, inactive_resource):
@@ -116,11 +101,6 @@ async def test_active_bookings_limit(alice, resource):
     )
     assert sixth.status_code == 409
     assert_error_shape(sixth.json(), "BOOKING_LIMIT_REACHED")
-
-
-# --------------------------------------------------------------------------
-# Пересечения
-# --------------------------------------------------------------------------
 
 
 async def test_overlapping_booking_is_conflict(alice, resource):
@@ -166,11 +146,6 @@ async def test_same_time_different_resources_allowed(admin, alice, resource):
     assert second.status_code == 201, (
         "Ограничение непересечения действует в пределах одной переговорки"
     )
-
-
-# --------------------------------------------------------------------------
-# Переходы статусов и доступ
-# --------------------------------------------------------------------------
 
 
 async def test_confirm_moves_to_confirmed(alice, booking_payload):
@@ -225,11 +200,6 @@ async def test_cannot_cancel_someone_elses_booking(alice, bob, booking_payload):
         "Это Broken Access Control — самая частая уязвимость из списка OWASP."
     )
     assert_error_shape(response.json(), "FORBIDDEN")
-
-
-# --------------------------------------------------------------------------
-# Доступность
-# --------------------------------------------------------------------------
 
 
 async def test_availability_excludes_booked_interval(alice, resource):

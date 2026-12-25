@@ -11,14 +11,9 @@ from uuid import uuid4
 
 import pytest
 
-from .conftest import assert_error_shape, idem, slot
+from ..conftest import assert_error_shape, idem, slot
 
 pytestmark = pytest.mark.asyncio
-
-
-# --------------------------------------------------------------------------
-# Служебное и доступ
-# --------------------------------------------------------------------------
 
 
 async def test_health_is_public(anon):
@@ -44,11 +39,6 @@ async def test_only_admin_creates_resources(alice):
     response = await alice.post("/resources", json={"name": "Nope", "capacity": 4})
     assert response.status_code == 403
     assert_error_shape(response.json(), "FORBIDDEN")
-
-
-# --------------------------------------------------------------------------
-# Создание
-# --------------------------------------------------------------------------
 
 
 async def test_create_booking_returns_201_and_location(alice, booking_payload):
@@ -94,11 +84,6 @@ async def test_booking_response_has_no_extra_fields(alice, booking_payload):
         f"В ответе поля, которых нет в схеме Booking: {extra}. "
         "Вероятно, ORM-объект отдаётся напрямую без response_model."
     )
-
-
-# --------------------------------------------------------------------------
-# Чтение
-# --------------------------------------------------------------------------
 
 
 async def test_get_missing_booking_returns_404(alice):
@@ -182,14 +167,9 @@ async def test_status_filter_works(alice, booking_payload):
     assert cancelled.json()["pagination"]["total"] == 0
 
 
-# --------------------------------------------------------------------------
-# Валидация
-# --------------------------------------------------------------------------
-
-
 async def test_validation_error_has_details(alice, resource):
     payload = slot(resource["id"])
-    payload["ends_at"] = payload["starts_at"]  # нулевая длительность
+    payload["ends_at"] = payload["starts_at"]
 
     response = await alice.post("/bookings", json=payload, headers=idem())
 
