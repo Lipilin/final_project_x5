@@ -23,6 +23,8 @@ tags:
     description: Получение токена
   - name: resources
     description: Переговорки
+  - name: equipment
+    description: Оснащение переговорок
   - name: bookings
     description: Брони
   - name: system
@@ -69,6 +71,19 @@ paths:
             type: [boolean, "null"]
             default: null
           description: Фильтр по признаку активности. Без параметра возвращаются все.
+        - name: equipment
+          in: query
+          required: false
+          description: |
+            Переговорка должна иметь все указанные виды оборудования.
+            Для нескольких видов повторите параметр, например ?equipment=projector&equipment=whiteboard.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/EquipmentType"
+          example: [projector, whiteboard]
       responses:
         "200":
           description: Страница списка переговорок
@@ -334,6 +349,78 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /resources/{resource_id}/equipment:
+    parameters:
+      - $ref: "#/components/parameters/ResourceId"
+    get:
+      tags: [equipment]
+      operationId: getResourceEquipment
+      summary: Получить оборудование переговорки
+      responses:
+        "200":
+          description: Текущее оснащение переговорки
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EquipmentResponse"
+              example:
+                resource_id: 1
+                equipment: [projector, whiteboard]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+    put:
+      tags: [equipment]
+      operationId: setResourceEquipment
+      summary: Заменить набор оборудования переговорки
+      description: |
+        Только администратор может изменить набор. Пустой список снимает всё оборудование.
+        При наличии незавершённых броней в статусе pending или confirmed можно
+        добавлять оборудование. Попытка убрать любой вид вернёт 409 EQUIPMENT_IN_USE.
+        Повторяющиеся значения учитываются один раз.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetEquipmentRequest"
+            example:
+              equipment: [projector, video_conferencing]
+      responses:
+        "200":
+          description: Оборудование сохранено
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EquipmentResponse"
+              example:
+                resource_id: 1
+                equipment: [projector, video_conferencing]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Активная бронь препятствует снятию оборудования
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: EQUIPMENT_IN_USE
+                  message: "Нельзя убрать оборудование, пока у переговорки есть активные брони"
+                  details: []
+                  request_id: "req_97c001dd"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
   /health:
     get:
       tags: [system]
@@ -588,6 +675,33 @@ components:
           type: integer
         has_more:
           type: boolean
+
+    EquipmentType:
+      type: string
+      enum: [projector, whiteboard, video_conferencing]
+      description: Проектор, доска или видеоконференцсвязь (ВКС).
+
+    SetEquipmentRequest:
+      type: object
+      required: [equipment]
+      properties:
+        equipment:
+          type: array
+          items:
+            $ref: "#/components/schemas/EquipmentType"
+
+    EquipmentResponse:
+      type: object
+      required: [resource_id, equipment]
+      properties:
+        resource_id:
+          type: integer
+          format: int64
+        equipment:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/EquipmentType"
 
     HealthResponse:
       type: object

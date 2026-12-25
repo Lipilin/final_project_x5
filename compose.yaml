@@ -18,10 +18,29 @@ services:
       db:
         condition: service_healthy
 
+  calendar:
+    build: .
+    command: ["python", "-m", "uvicorn", "stub_calendar.main:app", "--host", "0.0.0.0", "--port", "9000"]
+    ports:
+      - "127.0.0.1:9000:9000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:9000/control/mode', timeout=2).close()"
+      interval: 3s
+      timeout: 3s
+      retries: 12
+
   api:
     build: .
     env_file: .env
+    environment:
+      CALENDAR_STUB_URL: http://calendar:9000
     depends_on:
+      calendar:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
     ports:
